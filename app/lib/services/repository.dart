@@ -259,6 +259,13 @@ class Repository {
   Future<void> saveSession(Map<String, Object?> s) =>
       _meta.record('session').put(db, s);
 
+  /// Última búsqueda de actualizaciones (ver services/updates.dart).
+  Future<Map<String, Object?>> updateState() async =>
+      (await _meta.record('updates').get(db)) ?? const {};
+
+  Future<void> saveUpdateState(Map<String, Object?> s) =>
+      _meta.record('updates').put(db, s);
+
   // ----------------------------------------------------------- sincronización
 
   static _Store _store(String collection) =>

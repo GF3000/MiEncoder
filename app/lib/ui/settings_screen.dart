@@ -7,19 +7,23 @@ import '../app_controller.dart';
 import '../core/models.dart';
 import '../services/auth.dart';
 import '../services/sync.dart';
+import '../services/updates.dart';
 import 'account_screen.dart';
 import 'common.dart';
+import 'update_dialog.dart';
 import 'value_sheets.dart';
 
 class SettingsScreen extends StatelessWidget {
   final AppController c;
   final AuthService auth;
   final SyncService? sync;
+  final UpdateService? updates;
   const SettingsScreen({
     super.key,
     required this.c,
     required this.auth,
     this.sync,
+    this.updates,
   });
 
   @override
@@ -226,6 +230,28 @@ class SettingsScreen extends StatelessWidget {
                   );
                 },
               ),
+              if (updates case final u?) ...[
+                const _Header('Versión'),
+                ValueListenableBuilder(
+                  valueListenable: u.available,
+                  builder: (context, update, _) => ListTile(
+                    leading: const Icon(Icons.system_update),
+                    title: Text('MiEncoder ${u.installed}'),
+                    subtitle: Text(
+                      update == null
+                          ? 'Se busca una versión nueva una vez al día'
+                          : 'Disponible la ${update.version}',
+                    ),
+                    trailing: update == null
+                        ? null
+                        : FilledButton(
+                            onPressed: () =>
+                                showUpdateDialog(context, update, u.installed),
+                            child: const Text('Actualizar'),
+                          ),
+                  ),
+                ),
+              ],
               const _Header('Pruebas'),
               SwitchListTile(
                 title: const Text('Encoder simulado'),

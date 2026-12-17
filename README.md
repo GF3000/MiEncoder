@@ -33,6 +33,9 @@ trabajan con varios deportistas a la vez, en móvil o tablet.
    desconocido si te lo pide.
 3. Enciende el encoder, abre la app y conéctalo desde el botón de Bluetooth.
 
+La app busca una versión nueva al abrirse, como mucho una vez al día, y avisa si
+la hay. También se ve en Ajustes → Versión.
+
 > Si tenías instalada una versión anterior a la 1.1.0, desinstálala antes:
 > cambió la clave de firma. Al desinstalar se borran los datos locales que no
 > estén sincronizados.

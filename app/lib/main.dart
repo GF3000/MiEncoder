@@ -4,6 +4,7 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/date_symbol_data_local.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 
 import 'app_controller.dart';
 import 'firebase_options.dart';
@@ -12,12 +13,14 @@ import 'services/db/db_factory.dart';
 import 'services/feedback.dart';
 import 'services/repository.dart';
 import 'services/sync.dart';
+import 'services/updates.dart';
 import 'ui/history_screen.dart';
 import 'ui/live_screen.dart';
 import 'ui/players_screen.dart';
 import 'ui/profile_screen.dart';
 import 'ui/session_sheets.dart';
 import 'ui/settings_screen.dart';
+import 'ui/update_dialog.dart';
 
 const kAppName = 'MiEncoder - Compatible con ADR';
 
@@ -37,7 +40,30 @@ Future<void> main() async {
           onRemoteChanges: controller.reloadData,
         )
       : null;
-  runApp(MiEncoderApp(controller: controller, auth: auth, sync: sync));
+  final updates = await initUpdates(repo);
+  runApp(
+    MiEncoderApp(
+      controller: controller,
+      auth: auth,
+      sync: sync,
+      updates: updates,
+    ),
+  );
+}
+
+/// Solo en Android, que es donde se instala el APK de GitHub. No usa la red:
+/// la consulta se hace después, con la app ya abierta.
+Future<UpdateService?> initUpdates(Repository repo) async {
+  if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return null;
+  try {
+    final info = await PackageInfo.fromPlatform();
+    final updates = UpdateService(repo: repo, installed: info.version);
+    await updates.init();
+    return updates;
+  } catch (e) {
+    debugPrint('Actualizaciones no disponibles: $e');
+    return null;
+  }
 }
 
 /// Arranca Firebase. No necesita conexión. Si falla o la plataforma no está
@@ -65,11 +91,13 @@ class MiEncoderApp extends StatelessWidget {
   final AppController controller;
   final AuthService? auth;
   final SyncService? sync;
+  final UpdateService? updates;
   const MiEncoderApp({
     super.key,
     required this.controller,
     this.auth,
     this.sync,
+    this.updates,
   });
 
   @override
@@ -87,6 +115,7 @@ class MiEncoderApp extends StatelessWidget {
         c: controller,
         auth: auth ?? AuthService.disabled(),
         sync: sync,
+        updates: updates,
       ),
     );
   }
@@ -96,7 +125,14 @@ class HomeShell extends StatefulWidget {
   final AppController c;
   final AuthService auth;
   final SyncService? sync;
-  const HomeShell({super.key, required this.c, required this.auth, this.sync});
+  final UpdateService? updates;
+  const HomeShell({
+    super.key,
+    required this.c,
+    required this.auth,
+    this.sync,
+    this.updates,
+  });
 
   @override
   State<HomeShell> createState() => _HomeShellState();
@@ -116,7 +152,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _maybeAskSession());
+    WidgetsBinding.instance.addPostFrameCallback((_) => _onOpen());
   }
 
   @override
@@ -129,9 +165,19 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      _maybeAskSession();
+      _onOpen();
       widget.sync?.syncSoon();
     }
+  }
+
+  /// Al abrir o volver a la app. Primero la pregunta de la sesión, para que
+  /// los dos diálogos no salgan uno encima del otro.
+  Future<void> _onOpen() async {
+    await _maybeAskSession();
+    final updates = widget.updates;
+    final update = await updates?.checkDaily();
+    if (update == null || !mounted) return;
+    await showUpdateDialog(context, update, updates!.installed);
   }
 
   Future<void> _maybeAskSession() async {
@@ -153,7 +199,12 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       HistoryScreen(c: c),
       ProfileScreen(c: c),
       PlayersScreen(c: c),
-      SettingsScreen(c: c, auth: widget.auth, sync: widget.sync),
+      SettingsScreen(
+        c: c,
+        auth: widget.auth,
+        sync: widget.sync,
+        updates: widget.updates,
+      ),
     ];
     const items = [
       (Icons.speed, 'En vivo'),
