@@ -38,12 +38,26 @@ class Repository {
   static final _reps = stringMapStoreFactory.store('reps');
   static final _meta = stringMapStoreFactory.store('meta');
   static final _sessions = stringMapStoreFactory.store('sessions');
+  static final _groups = stringMapStoreFactory.store('groups');
 
   /// Tiendas con campos de control.
-  static final _controlled = [_players, _exercises, _sets, _reps, _sessions];
+  static final _controlled = [
+    _players,
+    _exercises,
+    _sets,
+    _reps,
+    _sessions,
+    _groups,
+  ];
 
   /// Colecciones que se suben a la nube (las repeticiones van en `sets`).
-  static const syncCollections = ['players', 'exercises', 'sessions', 'sets'];
+  static const syncCollections = [
+    'players',
+    'exercises',
+    'sessions',
+    'sets',
+    'groups',
+  ];
 
   static const kUpdatedAt = 'updatedAt';
   static const kDeleted = 'deleted';
@@ -153,6 +167,15 @@ class Repository {
   Future<void> savePlayer(Player p) => _put(_players, p.id, p.toJson());
 
   Future<void> deletePlayer(String id) => _tombstone(_players, id);
+
+  // ------------------------------------------------------------------- grupos
+
+  Future<List<PlayerGroup>> groups() async =>
+      (await _live(_groups)).map(PlayerGroup.fromJson).toList();
+
+  Future<void> saveGroup(PlayerGroup g) => _put(_groups, g.id, g.toJson());
+
+  Future<void> deleteGroup(String id) => _tombstone(_groups, id);
 
   // --------------------------------------------------------------- ejercicios
 

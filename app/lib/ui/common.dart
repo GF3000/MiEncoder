@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import '../core/analysis.dart';
 import '../core/models.dart';
 
+export '../core/text.dart';
+
 const kFresh = Color(0xFF2ECC71);
 const kWarning = Color(0xFFF5A623);
 const kStop = Color(0xFFE74C3C);
@@ -150,18 +152,6 @@ DateTime? sinceForPeriod(String period, {DateTime? now}) {
 String previousPeriodLabel(String period) {
   final days = kPeriods[period];
   return days == 0 ? 'vs ayer' : 'vs los $days días anteriores';
-}
-
-/// Texto en minúsculas y sin tildes, para buscar.
-String searchKey(String s) {
-  const from = 'áàäâéèëêíìïîóòöôúùüûñç';
-  const to = 'aaaaeeeeiiiioooouuuunc';
-  final b = StringBuffer();
-  for (final ch in s.toLowerCase().split('')) {
-    final i = from.indexOf(ch);
-    b.write(i < 0 ? ch : to[i]);
-  }
-  return b.toString();
 }
 
 /// Duración de un aviso sin acción.

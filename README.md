@@ -18,6 +18,8 @@ trabajan con varios deportistas a la vez, en móvil o tablet.
 - **Pérdida de velocidad**: corta la serie al superar el límite de fatiga
   elegido para la sesión, o sin límite.
 - **Deportistas**: asigna cada repetición a un deportista y guarda su historial.
+- **Grupos** («Cadete», «Porteros»…) para filtrar, convocar y comparar de una
+  vez. Un deportista puede estar en varios.
 - **Sesiones** con convocatoria, objetivos de %1RM por ejercicio y consejo de
   carga.
 - **Perfil carga-velocidad** con 1RM estimado por deportista y ejercicio.

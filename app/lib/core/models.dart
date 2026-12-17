@@ -59,6 +59,41 @@ class Player {
   );
 }
 
+/// Grupo de deportistas ("Sub-18", "Porteros"). Un deportista puede estar en
+/// varios. La lista de miembros vive aquí y no en el deportista: así una
+/// tablet con una versión anterior no la pierde al editar a un deportista.
+class PlayerGroup {
+  final String id;
+  final String name;
+  final List<String> playerIds;
+
+  const PlayerGroup({
+    required this.id,
+    required this.name,
+    this.playerIds = const [],
+  });
+
+  PlayerGroup copyWith({String? name, List<String>? playerIds}) => PlayerGroup(
+    id: id,
+    name: name ?? this.name,
+    playerIds: playerIds ?? this.playerIds,
+  );
+
+  Map<String, Object?> toJson() => {
+    'id': id,
+    'name': name,
+    'players': playerIds,
+  };
+
+  factory PlayerGroup.fromJson(Map<String, Object?> j) => PlayerGroup(
+    id: j['id'] as String,
+    name: j['name'] as String,
+    playerIds: [
+      for (final p in (j['players'] as List? ?? const [])) p as String,
+    ],
+  );
+}
+
 class Exercise {
   final String id;
   final String name;

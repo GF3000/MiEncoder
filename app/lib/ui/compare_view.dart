@@ -15,7 +15,7 @@ const _tabular = [FontFeature.tabularFigures()];
 const double kCompareSideBySide = 1100;
 
 /// A quién se compara.
-enum CompareGroup { session, all, custom }
+enum CompareGroup { session, all, group, custom }
 
 /// Comparar varios deportistas en un ejercicio: tabla (deportistas ×
 /// métricas) y gráfico de dispersión (un punto por deportista).
@@ -48,6 +48,9 @@ class CompareView extends StatefulWidget {
 class _CompareViewState extends State<CompareView> {
   CompareGroup? group;
   Set<String> custom = {};
+
+  /// Grupo de deportistas elegido con [CompareGroup.group].
+  String? groupId;
 
   List<CompareMetric> metrics = [
     CompareMetric.oneRm,
@@ -91,9 +94,16 @@ class _CompareViewState extends State<CompareView> {
     var g =
         group ?? (session.isNotEmpty ? CompareGroup.session : CompareGroup.all);
     if (g == CompareGroup.session && session.isEmpty) g = CompareGroup.all;
+    final groups = [
+      for (final pg in c.sortedGroups)
+        if (c.groupPlayers(pg.id) case final m when m.isNotEmpty) (pg, m),
+    ];
+    final members = groups.where((x) => x.$1.id == groupId).firstOrNull?.$2;
+    if (g == CompareGroup.group && members == null) g = CompareGroup.all;
     final shown = switch (g) {
       CompareGroup.session => session,
       CompareGroup.all => eligible,
+      CompareGroup.group => members!,
       CompareGroup.custom =>
         c.activePlayers.where((p) => custom.contains(p.id)).toList(),
     };
@@ -181,6 +191,16 @@ class _CompareViewState extends State<CompareView> {
               selected: g == CompareGroup.all,
               onTap: () => setState(() => group = CompareGroup.all),
             ),
+            for (final (pg, m) in groups)
+              Pill(
+                key: Key('compare-group-${pg.id}'),
+                label: '${pg.name} · ${m.length}',
+                selected: g == CompareGroup.group && pg.id == groupId,
+                onTap: () => setState(() {
+                  group = CompareGroup.group;
+                  groupId = pg.id;
+                }),
+              ),
             Pill(
               key: const Key('compare-players'),
               label: g == CompareGroup.custom

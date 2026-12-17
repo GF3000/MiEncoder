@@ -10,6 +10,7 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 import 'core/analysis.dart';
 import 'core/frame_parser.dart';
 import 'core/models.dart';
+import 'core/text.dart';
 import 'services/encoder.dart';
 import 'services/feedback.dart';
 import 'services/repository.dart';
@@ -78,6 +79,7 @@ class AppController extends ChangeNotifier {
 
   Settings settings = const Settings();
   List<Player> players = [];
+  List<PlayerGroup> groups = [];
   List<Exercise> exercises = [];
   final List<WorkSet> sets = [];
   final List<Rep> reps = [];
@@ -112,6 +114,7 @@ class AppController extends ChangeNotifier {
     await repo.migrate();
     settings = await repo.settings();
     players = await repo.players();
+    groups = await repo.groups();
     exercises = await repo.exercises();
     sets
       ..clear()
@@ -165,12 +168,14 @@ class AppController extends ChangeNotifier {
     for (var attempt = 0; attempt < 5; attempt++) {
       final v = repo.writeCount;
       final p = await repo.players();
+      final g = await repo.groups();
       final e = await repo.exercises();
       final st = await repo.sets();
       final r = await repo.reps();
       final ss = await repo.sessions(legacyLoss: settings.legacyLossThreshold);
       if (repo.writeCount != v) continue;
       players = p;
+      groups = g;
       exercises = e;
       sets
         ..clear()
@@ -737,13 +742,17 @@ class AppController extends ChangeNotifier {
   }
 
   /// Empieza una sesión nueva (opcionalmente con los convocados de la actual).
+  /// [playerIds]: convocados concretos (p. ej. los de un grupo).
   Future<TrainingSession> newSession({
     bool copyPlayers = true,
+    List<String>? playerIds,
     String? name,
   }) async {
-    final players = copyPlayers
-        ? List.of(activeSession?.playerIds ?? const <String>[])
-        : <String>[];
+    final players =
+        playerIds ??
+        (copyPlayers
+            ? List.of(activeSession?.playerIds ?? const <String>[])
+            : <String>[]);
     final s = await _createSession(players, name: name);
     _switchTo(s.id);
     return s;
@@ -776,20 +785,31 @@ class AppController extends ChangeNotifier {
   }
 
   /// Convoca a un deportista en la sesión activa.
-  Future<void> addToSession(String playerId) async {
+  Future<void> addToSession(String playerId) => addAllToSession([playerId]);
+
+  /// Convoca a varios de una vez (p. ej. un grupo entero).
+  Future<void> addAllToSession(Iterable<String> playerIds) async {
     final s = activeSession;
-    if (s == null || s.playerIds.contains(playerId)) return;
-    await _replaceSession(s.copyWith(playerIds: [...s.playerIds, playerId]));
+    if (s == null) return;
+    final all = {...s.playerIds, ...playerIds};
+    if (all.length == s.playerIds.length) return;
+    await _replaceSession(s.copyWith(playerIds: all.toList()));
     notifyListeners();
   }
 
   /// Quita a un deportista de la sesión activa (no lo borra).
-  Future<void> removeFromSession(String playerId) async {
+  Future<void> removeFromSession(String playerId) =>
+      removeAllFromSession([playerId]);
+
+  Future<void> removeAllFromSession(Iterable<String> playerIds) async {
     final s = activeSession;
-    if (s == null || !s.playerIds.contains(playerId)) return;
-    if (activePlayerId == playerId) setActive(null);
+    final out = playerIds.toSet();
+    if (s == null || !s.playerIds.any(out.contains)) return;
+    if (out.contains(activePlayerId)) setActive(null);
     await _replaceSession(
-      s.copyWith(playerIds: s.playerIds.where((x) => x != playerId).toList()),
+      s.copyWith(
+        playerIds: s.playerIds.where((x) => !out.contains(x)).toList(),
+      ),
     );
     notifyListeners();
   }
@@ -857,6 +877,84 @@ class AppController extends ChangeNotifier {
     if (p.archived && activePlayerId == p.id) setActive(null);
     await repo.savePlayer(p);
     notifyListeners();
+  }
+
+  // ------------------------------------------------------------ grupos
+
+  /// Grupos por nombre ("Sub-8" antes que "Sub-10").
+  List<PlayerGroup> get sortedGroups =>
+      [...groups]
+        ..sort((a, b) => compareNatural(searchKey(a.name), searchKey(b.name)));
+
+  PlayerGroup? groupById(String? id) =>
+      id == null ? null : groups.firstWhereOrNull((g) => g.id == id);
+
+  /// Grupo con ese nombre, sin distinguir mayúsculas ni tildes.
+  PlayerGroup? groupNamed(String name) => groups.firstWhereOrNull(
+    (g) => searchKey(g.name) == searchKey(name.trim()),
+  );
+
+  /// Miembros no archivados, por nombre.
+  List<Player> groupPlayers(String groupId) {
+    final ids = groupById(groupId)?.playerIds.toSet() ?? const <String>{};
+    return activePlayers.where((p) => ids.contains(p.id)).toList();
+  }
+
+  List<PlayerGroup> groupsOf(String playerId) =>
+      sortedGroups.where((g) => g.playerIds.contains(playerId)).toList();
+
+  /// Crea un grupo. Si ya hay uno con ese nombre, devuelve el que hay.
+  Future<PlayerGroup> addGroup(String name) async {
+    final existing = groupNamed(name);
+    if (existing != null) return existing;
+    final g = PlayerGroup(id: newId(), name: name.trim());
+    groups.add(g);
+    await repo.saveGroup(g);
+    notifyListeners();
+    return g;
+  }
+
+  /// false si el nombre está vacío o ya lo usa otro grupo.
+  Future<bool> renameGroup(String id, String name) async {
+    final g = groupById(id);
+    final same = groupNamed(name);
+    if (g == null || name.trim().isEmpty) return false;
+    if (same != null && same.id != id) return false;
+    await _replaceGroup(g.copyWith(name: name.trim()));
+    notifyListeners();
+    return true;
+  }
+
+  /// Borra el grupo, no a sus deportistas.
+  Future<void> deleteGroup(String id) async {
+    groups.removeWhere((g) => g.id == id);
+    await repo.deleteGroup(id);
+    notifyListeners();
+  }
+
+  /// Mete (true) o saca (false) a [playerIds] de cada grupo de [membership].
+  /// Solo guarda los grupos que cambian.
+  Future<void> setInGroups(
+    Iterable<String> playerIds,
+    Map<String, bool> membership,
+  ) async {
+    final ids = playerIds.toSet();
+    for (final MapEntry(key: groupId, value: inside) in membership.entries) {
+      final g = groupById(groupId);
+      if (g == null) continue;
+      final next = inside
+          ? {...g.playerIds, ...ids}
+          : g.playerIds.toSet().difference(ids);
+      if (next.length == g.playerIds.length) continue;
+      await _replaceGroup(g.copyWith(playerIds: next.toList()));
+    }
+    notifyListeners();
+  }
+
+  Future<void> _replaceGroup(PlayerGroup g) async {
+    final i = groups.indexWhere((x) => x.id == g.id);
+    if (i >= 0) groups[i] = g;
+    await repo.saveGroup(g);
   }
 
   Future<Exercise> addExercise(String name, double mvt) async {
@@ -927,6 +1025,7 @@ class AppController extends ChangeNotifier {
         await repo.saveTrainingSession(sessions[i]);
       }
     }
+    await setInGroups([playerId], {for (final g in groups) g.id: false});
     players.removeWhere((p) => p.id == playerId);
     await repo.deletePlayer(playerId);
     _saveSession();

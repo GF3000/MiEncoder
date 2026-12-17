@@ -4,6 +4,8 @@ import 'package:intl/intl.dart';
 import '../app_controller.dart';
 import '../core/models.dart';
 import 'common.dart';
+import 'group_widgets.dart';
+import 'player_picker.dart';
 
 /// Normaliza para buscar sin tildes ni mayúsculas.
 String _norm(String s) {
@@ -45,6 +47,9 @@ class _ConvokeSheet extends StatefulWidget {
 class _ConvokeSheetState extends State<_ConvokeSheet> {
   final query = TextEditingController();
 
+  /// Filtro por grupo (ver [GroupPills]). Al escribir se busca entre todos.
+  String? filter;
+
   @override
   void dispose() {
     query.dispose();
@@ -65,8 +70,9 @@ class _ConvokeSheetState extends State<_ConvokeSheet> {
       builder: (context, _) {
         final q = _norm(query.text);
         final all = c.activePlayers; // sin archivados, por nombre
+        final f = validFilter(c, filter);
         final matches = q.isEmpty
-            ? all
+            ? filterByGroup(c, all, f)
             : all.where((p) => _norm(p.name).contains(q)).toList();
         final inSession = matches.where((p) => c.isInSession(p.id)).toList();
         final others = matches.where((p) => !c.isInSession(p.id)).toList();
@@ -120,12 +126,47 @@ class _ConvokeSheetState extends State<_ConvokeSheet> {
                   border: OutlineInputBorder(),
                   isDense: true,
                 ),
-                onChanged: (_) => setState(() {}),
+                onChanged: (_) => setState(() => filter = null),
                 onSubmitted: (v) {
                   if (v.trim().isNotEmpty && !exact) _create(v.trim());
                 },
               ),
             ),
+            if (c.groups.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                child: GroupPills(
+                  c: c,
+                  selected: f,
+                  onSelect: (v) => setState(() {
+                    filter = v;
+                    query.clear();
+                  }),
+                ),
+              ),
+            if (f != null && matches.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                child: SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    key: const Key('convoke-group'),
+                    icon: Icon(
+                      others.isEmpty ? Icons.group_remove : Icons.group_add,
+                    ),
+                    label: Text(
+                      others.isEmpty
+                          ? 'Quitar a los ${matches.length}'
+                          : inSession.isEmpty
+                          ? 'Añadir a los ${matches.length}'
+                          : 'Añadir a los ${others.length} que faltan',
+                    ),
+                    onPressed: () => others.isEmpty
+                        ? c.removeAllFromSession(matches.map((p) => p.id))
+                        : c.addAllToSession(others.map((p) => p.id)),
+                  ),
+                ),
+              ),
             const SizedBox(height: 4),
             Expanded(
               child: ListView(
@@ -247,10 +288,10 @@ Future<void> showSessionSheet(BuildContext context, AppController c) {
                   icon: const Icon(Icons.add),
                   label: const Text('Nueva sesión'),
                   onPressed: () async {
-                    final copy = await askNewSessionCopy(ctx, c);
-                    if (copy == null) return;
+                    final ids = await askNewSessionPlayers(ctx, c);
+                    if (ids == null) return;
                     // El panel sigue abierto para poder fijar el objetivo.
-                    await c.newSession(copyPlayers: copy);
+                    await c.newSession(playerIds: ids);
                   },
                 ),
               ),
@@ -350,28 +391,80 @@ Future<void> showSessionSheet(BuildContext context, AppController c) {
   );
 }
 
-/// ¿Copiar los convocados de la sesión actual? null = cancelar.
-Future<bool?> askNewSessionCopy(BuildContext context, AppController c) {
-  final n = c.activeSession?.playerIds.length ?? 0;
-  if (n == 0) return Future.value(false);
-  return showDialog<bool>(
+/// Grupos con los que se puede empezar una sesión (los que tienen a alguien).
+List<(PlayerGroup, List<Player>)> _startGroups(AppController c) => [
+  for (final g in c.sortedGroups)
+    if (c.groupPlayers(g.id) case final m when m.isNotEmpty) (g, m),
+];
+
+/// [question] y, si hay grupos, pastillas para empezar con uno entero.
+Widget _startContent(
+  AppController c,
+  String question,
+  ValueChanged<List<String>> onGroup,
+) {
+  final groups = _startGroups(c);
+  return Column(
+    mainAxisSize: MainAxisSize.min,
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Text(question),
+      if (groups.isNotEmpty) ...[
+        const SizedBox(height: 16),
+        const Text('O una nueva con un grupo:'),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final (g, members) in groups)
+              Pill(
+                key: Key('session-group-${g.id}'),
+                label: '${g.name} · ${members.length}',
+                onTap: () => onGroup([for (final p in members) p.id]),
+              ),
+          ],
+        ),
+      ],
+    ],
+  );
+}
+
+/// Con quién empezar la sesión nueva: los convocados de la actual, un grupo o
+/// nadie. null = cancelar.
+Future<List<String>?> askNewSessionPlayers(
+  BuildContext context,
+  AppController c,
+) {
+  final current = c.activeSession?.playerIds ?? const <String>[];
+  final n = current.length;
+  if (n == 0 && _startGroups(c).isEmpty) return Future.value(const []);
+  return showDialog<List<String>>(
     context: context,
     builder: (ctx) => AlertDialog(
+      scrollable: true,
       title: const Text('Nueva sesión'),
-      content: Text('¿Empezar con los mismos $n convocados o vacía?'),
+      content: _startContent(
+        c,
+        n == 0
+            ? '¿Empezar vacía?'
+            : '¿Empezar con los mismos $n convocados o vacía?',
+        (ids) => Navigator.pop(ctx, ids),
+      ),
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(ctx),
           child: const Text('Cancelar'),
         ),
         TextButton(
-          onPressed: () => Navigator.pop(ctx, false),
+          onPressed: () => Navigator.pop(ctx, const <String>[]),
           child: const Text('Vacía'),
         ),
-        FilledButton(
-          onPressed: () => Navigator.pop(ctx, true),
-          child: Text('Con los $n'),
-        ),
+        if (n > 0)
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, List.of(current)),
+            child: Text('Con los $n'),
+          ),
       ],
     ),
   );
@@ -385,13 +478,20 @@ Future<void> askContinueOrNewSession(
   final s = c.activeSession;
   if (s == null) return;
   final n = s.playerIds.length;
+  List<String>? fromGroup;
   final choice = await showDialog<String>(
     context: context,
     barrierDismissible: false,
     builder: (ctx) => AlertDialog(
       title: const Text('¿Nueva sesión?'),
-      content: Text(
+      scrollable: true,
+      content: _startContent(
+        c,
         'La sesión activa es «${s.name}». ¿Continuarla o empezar una nueva hoy?',
+        (ids) {
+          fromGroup = ids;
+          Navigator.pop(ctx, 'group');
+        },
       ),
       actions: [
         TextButton(
@@ -412,6 +512,7 @@ Future<void> askContinueOrNewSession(
   );
   if (choice == 'copy') await c.newSession(copyPlayers: true);
   if (choice == 'empty') await c.newSession(copyPlayers: false);
+  if (choice == 'group') await c.newSession(playerIds: fromGroup);
 }
 
 /// Abre el panel de objetivo de [e] en la sesión activa y guarda lo
